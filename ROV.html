@@ -45,7 +45,6 @@
             border: 2px dashed var(--macaron-pink);
         }
 
-        /* 頂部資訊區（包含計時與排行榜） */
         .dashboard {
             display: flex;
             gap: 20px;
@@ -70,7 +69,6 @@
             align-items: center;
         }
 
-        /* 🏆 排行榜樣式 */
         .leaderboard-container {
             flex: 2;
             background-color: #FFF;
@@ -115,12 +113,51 @@
             color: #F57F17;
         }
 
+        .game-wrapper {
+            position: relative;
+            width: 100%;
+            max-width: 1100px;
+        }
+
         .game-container {
             display: flex;
             justify-content: space-around;
             width: 100%;
-            max-width: 1100px;
             gap: 30px;
+            transition: opacity 0.3s ease;
+        }
+
+        .game-wrapper.locked .game-container {
+            opacity: 0.3;
+            pointer-events: none;
+        }
+
+        .start-overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 5;
+        }
+
+        .start-btn {
+            background-color: #4CAF50;
+            color: white;
+            border: 5px solid #FFF;
+            padding: 20px 50px;
+            font-size: 2.2rem;
+            font-weight: bold;
+            border-radius: 50px;
+            cursor: pointer;
+            box-shadow: 0 10px 20px rgba(76,175,80,0.4);
+            transition: all 0.2s ease;
+        }
+
+        .start-btn:hover {
+            transform: scale(1.1);
+            background-color: #43A047;
+            box-shadow: 0 12px 25px rgba(76,175,80,0.5);
         }
 
         .column {
@@ -212,6 +249,16 @@
             border-color: #FF5252 !important;
         }
 
+        /* 新增：紅色閃爍邊框動畫，用於錯誤提示 */
+        @keyframes blink {
+            50% { border-color: transparent; }
+        }
+
+        .incorrect {
+            border: 4px solid red;
+            animation: blink 0.5s step-end infinite;
+        }
+
         .modal {
             display: none;
             position: fixed;
@@ -291,6 +338,7 @@
             text-decoration: underline;
         }
     </style>
+    <script src="https://cdn.jsdelivr.net/npm/confetti-js@0.0.24/dist/index.min.js"></script>
 </head>
 <body>
 
@@ -311,9 +359,15 @@
         </div>
     </div>
 
-    <div class="game-container">
-        <div class="column" id="names-column"></div>
-        <div class="column" id="images-column"></div>
+    <div class="game-wrapper locked" id="game-wrapper">
+        <div class="start-overlay" id="start-overlay">
+            <button class="start-btn" onclick="startGameAudioAndTimer()">🎮 開始遊戲</button>
+        </div>
+        
+        <div class="game-container">
+            <div class="column" id="names-column"></div>
+            <div class="column" id="images-column"></div>
+        </div>
     </div>
 
     <div class="modal" id="success-modal">
@@ -333,12 +387,14 @@
             <p style="color: #666; margin-bottom: 20px;">老師可以在這裡直接修改內容，圖片可填入網路網址或本機圖片檔名。</p>
             
             <div class="admin-grid" id="admin-inputs-container">
-                </div>
+            </div>
 
             <button class="modal-btn" style="background-color: var(--macaron-green);" onclick="saveAdminData()">💾 儲存並重新整理</button>
             <button class="modal-btn" style="background-color: #ddd; margin-left: 10px;" onclick="closeAdminModal()">取消</button>
         </div>
     </div>
+
+    <canvas id="confetti-canvas" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 9;"></canvas>
 
     <script>
         const defaultCloudData = [
@@ -355,8 +411,9 @@
         let selectedImageCard = null;
         let matchedCount = 0;
         let audioCtx = null;
+        let incorrectCount = 0; // 新增：記錄連續錯誤次數
+        let confetti = null; // 新增：用於儲存彩帶特效實例
 
-        // 計時器與排行變數
         let seconds = 0;
         let timerInterval = null;
         let records = [];
@@ -369,7 +426,6 @@
                 cloudData = JSON.parse(JSON.stringify(defaultCloudData));
             }
 
-            // 載入歷史排行紀錄
             const savedRecords = localStorage.getItem('cloud_game_records');
             if (savedRecords) {
                 records = JSON.parse(savedRecords);
@@ -406,6 +462,16 @@
                 gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
                 gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.2);
                 osc.start(); osc.stop(audioCtx.currentTime + 0.2);
+            } else if (type === 'applause') { // 新增：播放掌聲特效
+                const applausesosc = audioCtx.createOscillator();
+                const applausegain = audioCtx.createGain();
+                applausesosc.connect(applausegain);
+                applausegain.connect(audioCtx.destination);
+                applausesosc.type = 'sawtooth';
+                applausesosc.frequency.setValueAtTime(440, audioCtx.currentTime);
+                applausegain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+                applausegain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 2);
+                applausesosc.start(); applausesosc.stop(audioCtx.currentTime + 2);
             }
         }
 
@@ -427,7 +493,13 @@
             clearInterval(timerInterval);
         }
 
-        // 更新網頁上的排行榜顯示
+        function startGameAudioAndTimer() {
+            initAudio();
+            document.getElementById('game-wrapper').classList.remove('locked');
+            document.getElementById('start-overlay').style.display = 'none';
+            startTimer();
+        }
+
         function updateLeaderboardDisplay() {
             const display = document.getElementById('leaderboard-display');
             display.innerHTML = '';
@@ -437,7 +509,6 @@
                 return;
             }
 
-            // 只秀前三名
             records.slice(0, 3).forEach((rec, idx) => {
                 const li = document.createElement('li');
                 li.className = `leaderboard-item rank-${idx+1}`;
@@ -447,7 +518,6 @@
             });
         }
 
-        // 清除紀錄（老師專用）
         function clearRecords() {
             if(confirm("確定要清除所有學生的排行榜紀錄嗎？")) {
                 records = [];
@@ -465,11 +535,15 @@
             matchedCount = 0;
             selectedNameCard = null;
             selectedImageCard = null;
+            incorrectCount = 0; // 重置錯誤次數
 
             document.getElementById('new-record-msg').style.display = 'none';
             document.getElementById('win-title').innerText = '🎉 太棒了！ 🎉';
-
-            startTimer();
+            
+            document.getElementById('game-wrapper').classList.add('locked');
+            document.getElementById('start-overlay').style.display = 'flex';
+            document.getElementById('timer-display').innerText = 0;
+            stopTimer();
 
             const shuffledNames = shuffle([...cloudData]);
             const shuffledImages = shuffle([...cloudData]);
@@ -504,7 +578,6 @@
         }
 
         function handleNameClick(e) {
-            initAudio();
             const card = e.currentTarget;
             if (card.classList.contains('matched')) return;
             if (selectedNameCard) selectedNameCard.classList.remove('selected');
@@ -514,7 +587,6 @@
         }
 
         function handleImageClick(e) {
-            initAudio();
             const card = e.currentTarget;
             if (card.classList.contains('matched')) return;
             if (!selectedNameCard) {
@@ -537,31 +609,35 @@
                     selectedImageCard.className = 'card image-card matched';
                     selectedNameCard = null; selectedImageCard = null;
                     matchedCount++;
+                    incorrectCount = 0; // 配對成功，重置錯誤次數
+
+                    // 移除所有錯誤提示樣式
+                    const incorrectCards = document.querySelectorAll('.incorrect');
+                    incorrectCards.forEach(card => card.classList.remove('incorrect'));
                     
                     if (matchedCount === cloudData.length) {
                         stopTimer();
                         document.getElementById('final-time').innerText = seconds;
                         
-                        // 延遲跳出詢問框，讓綠色配對完畫面稍微停頓
+                        // 新增：破關時播放彩帶和掌聲特效
+                        confetti = new ConfettiGenerator({ target: 'confetti-canvas' });
+                        confetti.render();
+                        playSound('applause');
+
                         setTimeout(() => {
                             let studentName = prompt("👑 全對了！請輸入你的名字來記錄成績：", "小寶貝");
                             if (!studentName) studentName = "神祕小達人";
 
-                            // 檢查是否打破歷史第一名紀錄
                             let isNewFirst = false;
                             if (records.length === 0 || seconds < records[0].time) {
                                 isNewFirst = true;
                             }
 
-                            // 記錄本次成績
                             records.push({ name: studentName, time: seconds });
-                            // 排序（時間少/速度快的排前面）
                             records.sort((a, b) => a.time - b.time);
-                            // 存入瀏覽器
                             localStorage.setItem('cloud_game_records', JSON.stringify(records));
                             updateLeaderboardDisplay();
 
-                            // 秀出特殊驚喜文字
                             if (isNewFirst) {
                                 document.getElementById('win-title').innerText = '👑 終極破紀錄！ 👑';
                                 document.getElementById('new-record-msg').style.display = 'block';
@@ -576,6 +652,18 @@
                     n.classList.add('shake'); i.classList.add('shake');
                     n.classList.remove('selected'); i.classList.remove('selected');
                     selectedNameCard = null; selectedImageCard = null;
+                    incorrectCount++; // 連續錯誤次數加一
+
+                    // 新增：連續錯誤兩次，顯示紅色閃爍邊框提示
+                    if (incorrectCount >= 2) {
+                        const correctId = n.dataset.id;
+                        const correctImageCard = Array.from(document.querySelectorAll('.image-card')).find(card => card.dataset.id === correctId);
+                        if (correctImageCard) {
+                            correctImageCard.classList.add('incorrect');
+                            setTimeout(() => correctImageCard.classList.remove('incorrect'), 1500); // 1.5 秒後移除提示
+                        }
+                    }
+
                     setTimeout(() => { n.classList.remove('shake'); i.classList.remove('shake'); }, 400);
                 }
             }
@@ -583,6 +671,11 @@
 
         function resetGame() {
             document.getElementById('success-modal').style.display = 'none';
+            // 清除彩帶特效
+            if (confetti) {
+                confetti.clear();
+                confetti = null;
+            }
             initGame();
         }
 
